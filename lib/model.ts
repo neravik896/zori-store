@@ -58,6 +58,8 @@ export type Product = {
   fresh: boolean;
   sync: boolean;
   source?: string;
+  post?: number;
+  reviewNote?: string;
   version?: number;
 };
 export type Line = { id: string; qty: number };
@@ -127,6 +129,7 @@ export const defaults = {
 };
 export type Settings = typeof defaults;
 export type Store = {
+  revision?: string;
   products: Product[];
   categories: Category[];
   settings: Settings;

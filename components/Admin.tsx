@@ -206,7 +206,18 @@ export default function Admin({
           ) : (
             <>
               <input type="hidden" name="email" value="" />
-              <p>Для входу з акаунта @Zoristoreua надішліть <b>/admin</b> боту <a className="accent" href="https://t.me/zory_store_bot" target="_blank" rel="noreferrer">@zory_store_bot</a>. Код діє 5 хвилин.</p>
+              <p>
+                Для входу з акаунта @Zoristoreua надішліть <b>/admin</b> боту{" "}
+                <a
+                  className="accent"
+                  href="https://t.me/zory_store_bot"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  @zory_store_bot
+                </a>
+                . Код діє 5 хвилин.
+              </p>
             </>
           )}
           {ready && (
@@ -217,7 +228,7 @@ export default function Admin({
                   type="password"
                   required
                   name="password"
-                  autoComplete={demo?"current-password":"one-time-code"}
+                  autoComplete={demo ? "current-password" : "one-time-code"}
                 />
               </label>
               <button className="btn blueBtn" disabled={busy}>
@@ -422,7 +433,7 @@ function Inventory({ d, save }: Props) {
   const list = d.products.filter(
     (p) =>
       (!status || status === p.status) &&
-      (p.name + " " + p.sku + " " + p.brand)
+      (p.name + " " + p.sku + " " + p.brand + " №" + (p.post || ""))
         .toLowerCase()
         .includes(term.toLowerCase()),
   );
@@ -462,7 +473,7 @@ function Inventory({ d, save }: Props) {
       <div className="adminRow">
         <input
           type="search"
-          placeholder="Назва, бренд, артикул"
+          placeholder="Назва, бренд, артикул, № допису"
           value={term}
           onChange={(e) => find(e.target.value)}
         />
@@ -526,8 +537,19 @@ function Inventory({ d, save }: Props) {
                 {p.name}
               </button>
               <br />
+              {p.post && (
+                <a
+                  href={"https://t.me/c/" + d.channel.slice(4) + "/" + p.post}
+                  className="accent"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  №{p.post} ↗{" "}
+                </a>
+              )}{" "}
               {p.sku} · {statuses[p.status]}
-              {p.variants.some((v) => v.stock === null) && " · Без обмеження кількості"}
+              {p.variants.some((v) => v.stock === null) &&
+                " · Без обмеження кількості"}
             </span>
             <b>{money(p.price)}</b>
             <button aria-label="Редагувати" onClick={() => edit(p)}>
@@ -663,6 +685,9 @@ function Editor({
             />
             У новинках
           </label>
+          {p.status === "draft" && p.reviewNote && (
+            <p className="full">{p.reviewNote}</p>
+          )}
           {p.source && (
             <label className="check full">
               <input
@@ -727,9 +752,7 @@ function Editor({
         />
       </Block>
       <Block title="Розміри та залишки">
-        <p>
-          Порожнє поле — без обмеження кількості. 0 — немає в наявності.
-        </p>
+        <p>Порожнє поле — без обмеження кількості. 0 — немає в наявності.</p>
         {p.variants.map((v, i) => (
           <div key={i} className="variant">
             {(["size", "color", "stock"] as const).map((k, n) => (
@@ -1299,7 +1322,9 @@ function Import({ d, refresh }: { d: Data; refresh: () => Promise<void> }) {
           g.entries.map((e) => e.path),
           g.key,
           d.categories,
-          d.settings.rules,undefined,false,
+          d.settings.rules,
+          undefined,
+          false,
         );
         const problem = g.entries.some((e) => d.known.includes(e.id))
           ? "Дублікат"

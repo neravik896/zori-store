@@ -69,6 +69,26 @@ export default function Shop({
     [notice, notify] = useState("");
   const p = db.products.find((p) => p.slug === slug);
   useEffect(() => {
+    if (!db.revision || panel || !["home","catalog","new","popular","sale","favorites"].includes(route)) return;
+    let active = true;
+    const check = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const latest = await api("revision");
+        if (active && latest.revision && latest.revision !== db.revision) router.refresh();
+      } catch {
+        // Leave the current page usable during a transient outage.
+      }
+    };
+    const interval = setInterval(check, 60000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [db.revision, route, panel, router]);
+  useEffect(() => {
     if (p) {
       let old: string[] = [];
       try {

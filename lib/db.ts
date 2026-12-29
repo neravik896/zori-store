@@ -10,13 +10,17 @@ import {
   type Variant,
 } from "./model";
 
+import { openCard } from "./transfer";
 import { live, preview, site } from "./runtime";
 export { live, site };
-export const canAdvance = () => live && process.env.ZORI_CARD_CONFIRMED==="true" && /^\d{16}$/.test(process.env.ORDER_TRANSFER_CARD||"");
+export async function transferCard(q: Query = query) {
+  if (!live) return;
+  const [row] = await q("select sealed from zori_transfer where id=1");
+  return row && openCard(row.sealed);
+}
 export const canPay = () =>
   !!(
     live &&
-    process.env.ZORI_CARD_CONFIRMED==="true" &&
     process.env.LIQPAY_ENABLED === "true" &&
     process.env.LIQPAY_PUBLIC_KEY &&
     process.env.LIQPAY_PRIVATE_KEY &&
@@ -45,9 +49,11 @@ function localQuery(pg: PGlite | Transaction): Query {
 }
 async function connect(): Promise<Db> {
   if (live) {
-    const uri=process.env.DATABASE_URL;
+    const uri = process.env.DATABASE_URL;
     if (
-      !uri || new URL(uri).pathname !== "/zori" || new URL(uri).username !== "zori_owner" ||
+      !uri ||
+      new URL(uri).pathname !== "/zori" ||
+      new URL(uri).username !== "zori_owner" ||
       !site.startsWith("https://")
     )
       throw Error("Live configuration incomplete");
@@ -60,8 +66,10 @@ async function connect(): Promise<Db> {
       connect_timeout: 10,
     });
     try {
-      const [identity]=await db.unsafe("select store from zori_installation where id=1");
-      if(identity?.store!=="ZORI STORE") throw Error();
+      const [identity] = await db.unsafe(
+        "select store from zori_installation where id=1",
+      );
+      if (identity?.store !== "ZORI STORE") throw Error();
     } catch {
       await db.end();
       throw Error("ZORI database identity check failed");
@@ -87,8 +95,21 @@ async function connect(): Promise<Db> {
   if (preview) throw new Issue("Демо без бази даних", 503);
   const { PGlite } = await import("@electric-sql/pglite");
   const pg = new PGlite();
-  await pg.exec(await readFile(process.cwd()+"/database/migrations/001_zori.sql","utf8"));
-  await pg.exec(await readFile(process.cwd()+"/database/migrations/002_replies.sql","utf8"));
+  await pg.exec(
+    await readFile(process.cwd() + "/database/migrations/001_zori.sql", "utf8"),
+  );
+  await pg.exec(
+    await readFile(
+      process.cwd() + "/database/migrations/002_replies.sql",
+      "utf8",
+    ),
+  );
+  await pg.exec(
+    await readFile(
+      process.cwd() + "/database/migrations/003_transfer.sql",
+      "utf8",
+    ),
+  );
   return {
     query: localQuery(pg),
     transaction: (fn) => pg.transaction((tx) => fn(localQuery(tx))),
@@ -119,10 +140,10 @@ export async function settings(
     ...row?.data,
     banners: banners.length ? banners : defaults.banners,
   };
-  if(live){
-    s.advance=s.advance && canAdvance() && s.deposit>0;
-    s.online=s.online && canPay();
-    if(!s.advance) s.deposit=0;
+  if (live) {
+    s.advance = !!(s.advance && s.deposit > 0 && (await transferCard(q)));
+    s.online = s.online && canPay();
+    if (!s.advance) s.deposit = 0;
   }
   if (!admin) {
     s.rules = "";
@@ -130,6 +151,8 @@ export async function settings(
   }
   return s;
 }
+export const availableStock =
+  "exists (select 1 from product_variants av join inventory ai on av.id=ai.variant where av.product=p.id and av.enabled and (ai.stock is null or ai.stock>0))";
 export async function products(
   q: Query = query,
   admin = false,
@@ -147,18 +170,18 @@ export async function products(
   const source =
     mode === "home"
       ? `(select * from products where id in (
-  (select id from products where status='active' and fresh order by created desc,id limit 4)
-  union (select id from products where status='active' order by sales desc,created desc,id limit 4)
-  union (select id from products where status='active' and old>price order by created desc,id limit 4)
+  (select id from products p where status='active' and ${availableStock} and fresh order by created desc,id limit 4)
+  union (select id from products p where status='active' and ${availableStock} order by sales desc,created desc,id limit 4)
+  union (select id from products p where status='active' and ${availableStock} and old>price order by created desc,id limit 4)
  ))`
       : mode === "cart"
         ? `(select * from products where id in (select product from product_variants where id in (select jsonb_array_elements_text($2::text::jsonb))))`
         : "products";
 
-  const sql = `select p.id,slug,p.name,coalesce(p.brand,'') brand,p.category,sku,${compact ? "'' as description,'' as chart" : "description,chart"},price,old,status,sales,fresh, ${admin ? "sync,source,version," : "false as sync,"}
+  const sql = `select p.id,slug,p.name,coalesce(p.brand,'') brand,p.category,sku,${compact ? "'' as description,'' as chart" : "description,chart"},price,old,status,sales,fresh, ${admin ? "sync,source,version,(select min(message_id)::int from telegram_posts where group_key=p.source) post,(select note from sync_logs where key=p.source and status in ('draft','review') order by id desc limit 1) as \"reviewNote\"," : "false as sync,"}
  coalesce((select json_agg(url order by position) from product_images where product=p.id ${compact ? "and position<2" : ""}),'[]') images,
  coalesce((select json_agg(json_build_object('id',v.id,'size',size,'color',color,'stock',stock) order by v.id) from product_variants v join inventory i on v.id=i.variant where product=p.id and enabled),'[]') variants
- from ${source} p join categories c on p.category=c.id where ${admin ? "true" : "status='active'"}
+ from ${source} p join categories c on p.category=c.id where ${admin ? "true" : "status='active' and " + availableStock}
  and ($1='' or position(lower($1) in lower(concat_ws(' ',p.name,brand,sku,c.name,description)))>0) order by p.created desc,p.id ${mode === "suggest" ? "limit 10" : ""}`;
   return q<Product>(
     sql,
@@ -167,23 +190,27 @@ export async function products(
       : [search.trim()],
   );
 }
+export async function catalogRevision(q: Query = query) {
+  const [row] = await q("select revision from catalog_revision where id=1");
+  return String(row.revision);
+}
 let cached: { key: string; data: Store } | undefined;
 export async function store(admin = false): Promise<Store> {
   if (preview) return (await import("./preview")).previewStore();
-  const revision =
-    !admin && live
-      ? String(
-          (await query("select revision from catalog_revision where id=1"))[0]
-            .revision,
-        )
-      : "";
+  const revision = !admin && live ? await catalogRevision() : "";
   if (revision && cached?.key === revision) return cached.data;
   const [list, categories, s] = await Promise.all([
     products(query, admin),
     query<Category>("select id,name,image from categories order by position"),
     settings(query, admin),
   ]);
-  const data = { products: list, categories, settings: s, demo: !live };
+  const data = {
+    products: list,
+    categories,
+    settings: s,
+    demo: !live,
+    revision,
+  };
   if (revision) cached = { key: revision, data };
   return data;
 }
@@ -249,9 +276,10 @@ export async function saveProduct(
       );
     else await q("update product_variants set enabled=true where id=$1", [id]);
     if (prev && kind === "telegram") {
-      const priorSupply=current?.last_supply?.[JSON.stringify([v.size,v.color])];
+      const priorSupply =
+        current?.last_supply?.[JSON.stringify([v.size, v.color])];
       // Replaying a price or photo edit must never restore units already ordered.
-      if(v.stock===null || v.stock===priorSupply) continue;
+      if (v.stock === null || v.stock === priorSupply) continue;
     }
     await q(
       "insert into inventory values($1,$2) on conflict(variant) do update set stock=$2",
@@ -263,13 +291,19 @@ export async function saveProduct(
         [id, (v.stock || 0) - (prev?.stock || 0), kind],
       );
   }
-  if(kind==="telegram"){
-    const supply=Object.fromEntries(p.variants.map(v=>[JSON.stringify([v.size,v.color]),v.stock]));
-    await q("update products set last_supply=$2::text::jsonb where id=$1",[p.id,JSON.stringify(supply)]);
+  if (kind === "telegram") {
+    const supply = Object.fromEntries(
+      p.variants.map((v) => [JSON.stringify([v.size, v.color]), v.stock]),
+    );
+    await q("update products set last_supply=$2::text::jsonb where id=$1", [
+      p.id,
+      JSON.stringify(supply),
+    ]);
   }
 }
 
 export async function homeStore(q: Query = query): Promise<Store> {
+  const revision = live ? await catalogRevision(q) : "";
   const [list, categories, s] = await Promise.all([
     products(q, false, "", "home"),
     q<Category>(
@@ -277,5 +311,5 @@ export async function homeStore(q: Query = query): Promise<Store> {
     ),
     settings(q),
   ]);
-  return { products: list, categories, settings: s, demo: !live };
+  return { products: list, categories, settings: s, demo: !live, revision };
 }

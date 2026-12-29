@@ -1,5 +1,15 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { canAdvance, canPay, live, site, query, Query, settings, Issue, tx } from "./db";
+import {
+  transferCard,
+  canPay,
+  live,
+  site,
+  query,
+  Query,
+  settings,
+  Issue,
+  tx,
+} from "./db";
 import { Line, Receipt, Order, OrderState } from "./model";
 import { orderSchema } from "./validation";
 export function equal(a: string, b: string) {
@@ -51,14 +61,21 @@ function signature(data: string) {
     .update(k + data + k)
     .digest("base64");
 }
-async function receipt(o: Record<string, any>,q:Query): Promise<Receipt> {
+async function receipt(o: Record<string, any>, q: Query): Promise<Receipt> {
   const r: Receipt = {
     number: o.id,
     total: o.total,
     method: o.method,
     deposit: o.deposit,
   };
-  if(canAdvance() && o.method==="advance"&&!o.paid&&o.state==="new")r.transferCard=process.env.ORDER_TRANSFER_CARD;
+  if (live && o.method === "advance" && !o.paid && o.state === "new") {
+    r.transferCard = await transferCard(q);
+    if (!r.transferCard)
+      throw new Issue(
+        "Передоплата тимчасово недоступна. Напишіть @Zoristoreua у Telegram.",
+        503,
+      );
+  }
   if (o.method === "online" && canPay() && !o.paid && o.state !== "cancelled") {
     const data = Buffer.from(
       JSON.stringify({
@@ -94,15 +111,21 @@ export async function placeOrder(input: unknown) {
           "Дані змінилися. Перевірте попереднє замовлення перед повтором.",
           409,
         );
-      return receipt(prior,q);
+      return receipt(prior, q);
     }
     if (live) {
-      const channel = process.env.TELEGRAM_CHANNEL_ID || (live ? "" : "-1000000000001");
-      if (!channel || !process.env.TELEGRAM_BOT_TOKEN?.startsWith("9243951362:") || !process.env.TELEGRAM_WEBHOOK_SECRET ||
-          !(await q("select 1 from telegram_manager where channel=$1",[channel])).length)
-        throw new Issue("Замовлення на сайті тимчасово недоступні. Напишіть @Zoristoreua у Telegram.",503);
-      if (method==="advance" && !canAdvance())
-        throw new Issue("Передоплата тимчасово недоступна. Напишіть @Zoristoreua у Telegram.",503);
+      const channel = process.env.TELEGRAM_CHANNEL_ID;
+      if (
+        channel !== "-1003943331997" ||
+        !process.env.TELEGRAM_BOT_TOKEN?.startsWith("9243951362:") ||
+        !process.env.TELEGRAM_WEBHOOK_SECRET ||
+        !(await q("select 1 from telegram_manager where channel=$1", [channel]))
+          .length
+      )
+        throw new Issue(
+          "Замовлення на сайті тимчасово недоступні. Напишіть @Zoristoreua у Telegram.",
+          503,
+        );
     }
     const s = await settings(q);
     if (!s[method] || (method === "online" && !canPay()))
@@ -124,10 +147,11 @@ export async function placeOrder(input: unknown) {
       ],
     );
     for (const i of calculated.items) {
-      if(i.stock!==null) await q("update inventory set stock=stock-$2 where variant=$1", [
-        i.id,
-        i.qty, i.image,
-      ]);
+      if (i.stock !== null)
+        await q("update inventory set stock=stock-$2 where variant=$1", [
+          i.id,
+          i.qty,
+        ]);
       await q(
         "update products set sales=sales+$2,version=version+1 where id=$1",
         [i.product, i.qty],
@@ -139,11 +163,17 @@ export async function placeOrder(input: unknown) {
         i.size,
         i.color,
         i.price,
-        i.qty, i.image,
+        i.qty,
+        i.image,
       ]);
       await q(
         "insert into inventory_movements(variant,order_id,delta,reason) values($1,$2,$3,$4)",
-        [i.id, o.id, i.stock===null?0:-i.qty,i.stock===null?'untracked':'reserve'],
+        [
+          i.id,
+          o.id,
+          i.stock === null ? 0 : -i.qty,
+          i.stock === null ? "untracked" : "reserve",
+        ],
       );
     }
     if (code)
@@ -154,7 +184,7 @@ export async function placeOrder(input: unknown) {
         total,
       ]);
     if (live) await q("insert into outbox(order_id) values($1)", [o.id]);
-    return receipt(o,q);
+    return receipt(o, q);
   });
 }
 export async function changeOrder(
@@ -173,17 +203,18 @@ export async function changeOrder(
       "select oi.*,exists(select 1 from inventory_movements m where m.order_id=oi.order_id and m.variant=oi.variant and m.reason='untracked') as untracked from order_items oi where oi.order_id=$1 order by oi.variant",
       [id],
     )) {
-      if(!i.untracked) await q("update inventory set stock=stock+$1 where variant=$2", [
-        i.qty,
-        i.variant,
-      ]);
+      if (!i.untracked)
+        await q("update inventory set stock=stock+$1 where variant=$2", [
+          i.qty,
+          i.variant,
+        ]);
       await q(
         "update products set sales=greatest(0,sales-$1),version=version+1 where id=(select product from product_variants where id=$2)",
         [i.qty, i.variant],
       );
       await q(
         "insert into inventory_movements(variant,order_id,delta,reason) values($1,$2,$3,'cancel')",
-        [i.variant, id, i.untracked?0:i.qty],
+        [i.variant, id, i.untracked ? 0 : i.qty],
       );
     }
     if (o.code)

@@ -12,11 +12,21 @@ const config: NextConfig = {
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          {
+            key: "Content-Security-Policy",
+            value:
+              "base-uri 'self'; object-src 'none'; frame-ancestors https://web.telegram.org; form-action 'self' https://www.liqpay.ua",
+          },
+        ],
+      },
+      {
+        source: "/admin/:path*",
+        headers: [
           { key: "X-Frame-Options", value: "DENY" },
           {
             key: "Content-Security-Policy",
             value:
-              "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self' https://www.liqpay.ua",
+              "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
           },
         ],
       },

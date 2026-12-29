@@ -10,51 +10,117 @@ import {
   tx,
   site,
 } from "./db";
-import { defaults, states, payments, Category, OrderState, Product } from "./model";
+import {
+  defaults,
+  states,
+  payments,
+  Category,
+  OrderState,
+  Product,
+} from "./model";
 import { recognize, soldOut } from "./parser";
 import { orders, changeOrder } from "./orders";
 import { saveImage } from "./photos";
-export const channel = live ? (process.env.TELEGRAM_CHANNEL_ID==="-1003943331997" ? process.env.TELEGRAM_CHANNEL_ID : "") : "-1000000000001";
-const token = process.env.TELEGRAM_BOT_TOKEN?.startsWith("9243951362:") ? process.env.TELEGRAM_BOT_TOKEN : undefined;
-function menu(manager:boolean){
-  return {inline_keyboard:[
-    [{text:"Відкрити магазин",web_app:{url:site}}],
-    [{text:"Каталог",url:site+"/catalog"},{text:"Наш канал",url:defaults.channel}],
-    [{text:"Написати менеджеру",url:defaults.manager}],
-    ...(manager?[[{text:"Керування магазином",url:site+"/admin"}]]:[])
-  ]};
+export const channel = live
+  ? process.env.TELEGRAM_CHANNEL_ID === "-1003943331997"
+    ? process.env.TELEGRAM_CHANNEL_ID
+    : ""
+  : "-1000000000001";
+const token = process.env.TELEGRAM_BOT_TOKEN?.startsWith("9243951362:")
+  ? process.env.TELEGRAM_BOT_TOKEN
+  : undefined;
+function menu(manager: boolean) {
+  return {
+    inline_keyboard: [
+      [{ text: "Відкрити магазин", web_app: { url: site } }],
+      [
+        { text: "Каталог", url: site + "/catalog" },
+        { text: "Наш канал", url: defaults.channel },
+      ],
+      [{ text: "Написати менеджеру", url: defaults.manager }],
+      ...(manager
+        ? [[{ text: "Керування магазином", url: site + "/admin" }]]
+        : []),
+    ],
+  };
 }
-async function reply(chat_id:number,text:string,manager=false) {
-  if(live) await bot("sendMessage",{chat_id,text,protect_content:manager,reply_markup:menu(manager)});
+async function reply(chat_id: number, text: string, manager = false) {
+  if (live)
+    await bot("sendMessage", {
+      chat_id,
+      text,
+      protect_content: manager,
+      reply_markup: menu(manager),
+    });
 }
-async function managerAction(chat:number,command:string) {
-  if(command==="/admin"){
-    const code=randomBytes(9).toString("base64url");
-    await query("insert into zori_login values($1,$2,now()+interval '5 minutes') on conflict(channel) do update set digest=excluded.digest,expires=excluded.expires",[channel,createHash("sha256").update(code).digest("hex")]);
-    await reply(chat,"ZORI STORE • Одноразовий код входу на 5 хвилин\n"+code+"\nНікому не передавайте код.",true);
+async function managerAction(chat: number, command: string) {
+  if (command === "/admin") {
+    const code = randomBytes(9).toString("base64url");
+    await query(
+      "insert into zori_login values($1,$2,now()+interval '5 minutes') on conflict(channel) do update set digest=excluded.digest,expires=excluded.expires",
+      [channel, createHash("sha256").update(code).digest("hex")],
+    );
+    await reply(
+      chat,
+      "ZORI STORE • Одноразовий код входу на 5 хвилин\n" +
+        code +
+        "\nНікому не передавайте код.",
+      true,
+    );
     return "code";
   }
-  if (command==="/review"){
-    const list=await query("select name,source from products where status='draft' order by created desc limit 15");
-    await reply(chat,"ZORI STORE • Потрібна перевірка\n"+(list.map(p=>p.name+" · "+p.source).join("\n")||"Нових чернеток немає."),true);
+  if (command === "/review") {
+    const list = await query(
+      "select name,(select min(message_id) from telegram_posts where group_key=products.source) post from products where status='draft' order by created desc limit 15",
+    );
+    await reply(
+      chat,
+      "ZORI STORE • Потрібна перевірка\n" +
+        (list.map((p) => p.name + (p.post ? " · №" + p.post : "")).join("\n") ||
+          "Нових чернеток немає."),
+      true,
+    );
     return "review";
   }
-  const m=/^\/(sold|restore)\s+(\d{1,12})$/.exec(command);
-  if(!m)return "ignored";
-  const row=await tx(async q=>{
-    const [r]=await q("select p.* from telegram_posts t join products p on p.source=t.group_key where t.channel=$1 and t.message_id=$2 for update of p",[channel,+m[2]]);
-    if(!r)return "Товар не знайдено";
-    if(m[1]==="restore" && (!["sold","hidden"].includes(r.status) || !r.price || !(await q("select 1 from product_variants v join inventory i on i.variant=v.id join product_images im on im.product=v.product where v.product=$1 and enabled and (stock is null or stock>0) limit 1",[r.id])).length))return "Перевірте товар та залишки в панелі.";
-    const restore=m[1]==="restore";
-    if(restore)await q("delete from zori_replies where source=$1",[r.source]);
-    await q("update products set status=$2,sync=$3,version=version+1 where id=$1",[r.id,restore?"active":"hidden",restore]);
-    return (restore?"Повернуто у продаж • ":"Приховано • ")+r.name;
+  const m = /^\/(sold|restore)\s+(\d{1,12})$/.exec(command);
+  if (!m) return "ignored";
+  const row = await tx(async (q) => {
+    const [r] = await q(
+      "select p.* from telegram_posts t join products p on p.source=t.group_key where t.channel=$1 and t.message_id=$2 for update of p",
+      [channel, +m[2]],
+    );
+    if (!r) return "Товар не знайдено";
+    if (
+      m[1] === "restore" &&
+      (!["sold", "hidden"].includes(r.status) ||
+        !r.price ||
+        !(
+          await q(
+            "select 1 from product_variants v join inventory i on i.variant=v.id join product_images im on im.product=v.product where v.product=$1 and enabled and (stock is null or stock>0) limit 1",
+            [r.id],
+          )
+        ).length)
+    )
+      return "Перевірте товар та залишки в панелі.";
+    const restore = m[1] === "restore";
+    if (restore)
+      await q("delete from zori_replies where source=$1", [r.source]);
+    await q(
+      "update products set status=$2,sync=$3,version=version+1 where id=$1",
+      [r.id, restore ? "active" : "hidden", restore],
+    );
+    return (restore ? "Повернуто у продаж • " : "Приховано • ") + r.name;
   });
-  await reply(chat,row,true);return row;
+  await reply(chat, row, true);
+  return row;
 }
 async function lookupManager(id: number) {
-  const chat = await bot("getChat",{chat_id:id});
-  return chat?.type==="private" && chat.id===id && chat.username?.toLowerCase()==="zoristoreua";
+  const chat = await bot("getChat", { chat_id: id });
+  return (
+    chat?.type === "private" &&
+    chat.id === id &&
+    chat.username?.toLowerCase() === "zoristoreua"
+  );
 }
 async function recipient(check = lookupManager) {
   const [row] = await query(
@@ -72,9 +138,12 @@ async function bot(method: string, data: object = {}) {
     "https://api.telegram.org/bot" + token + "/" + method,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-      signal: AbortSignal.timeout(6000),
+      headers:
+        data instanceof FormData
+          ? undefined
+          : { "Content-Type": "application/json" },
+      body: data instanceof FormData ? data : JSON.stringify(data),
+      signal: AbortSignal.timeout(data instanceof FormData ? 15000 : 6000),
     },
   );
   const body = await res.json();
@@ -94,6 +163,64 @@ export async function botStatus() {
     return "Немає зв’язку з Telegram";
   }
 }
+async function sendItem(chat: number, data: Record<string, unknown>) {
+  const photo = String(data.photo);
+  const local = photo.startsWith(site + "/api/images/")
+    ? photo.slice((site + "/api/images/").length)
+    : "";
+  if (/^[0-9a-f]{64}\.webp$/.test(local)) {
+    const [row] = await query(
+      "select content from store_photos where path=$1",
+      [local],
+    );
+    if (row) {
+      const { default: sharp } = await import("sharp");
+      const jpg = await sharp(Buffer.from(row.content))
+        .resize({
+          width: 1200,
+          height: 1200,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 88 })
+        .toBuffer()
+        .catch(() => null);
+      if (jpg) {
+        const form = new FormData();
+        form.set("chat_id", String(chat));
+        form.set("protect_content", "true");
+        form.set("caption", String(data.caption));
+        form.set(
+          "photo",
+          new Blob([new Uint8Array(jpg)], { type: "image/jpeg" }),
+          "product.jpg",
+        );
+        try {
+          return await bot("sendPhoto", form);
+        } catch (error) {
+          if (!(error instanceof Issue)) throw error;
+        }
+      }
+    }
+  } else {
+    try {
+      return await bot("sendPhoto", {
+        chat_id: chat,
+        ...data,
+        protect_content: true,
+      });
+    } catch (error) {
+      if (!(error instanceof Issue)) throw error;
+    }
+  }
+  // Keep the order deliverable if Telegram declines the attachment.
+  await bot("sendMessage", {
+    chat_id: chat,
+    text: data.caption + "\n" + photo,
+    protect_content: true,
+  });
+}
+
 export async function sendOrders() {
   if (!live || !token) return;
   if (
@@ -104,42 +231,85 @@ export async function sendOrders() {
   const rows =
     await query(`update outbox set attempts=attempts+1,due=now()+interval '2 minutes' where order_id in
  (select order_id from outbox where not sent and due<=now() order by due limit 3 for update skip locked) returning order_id,progress`);
-  for (const { order_id: id,progress } of rows) {
+  for (const { order_id: id, progress } of rows) {
     try {
       const chat = await recipient();
       if (!chat) return;
       const [o] = await orders(id),
         c = o.customer;
-      const parts:{method:string,data:Record<string,unknown>}[]=[];
-      for (const [n,i] of o.items.entries()){
-        const caption=["ZORI STORE №"+id+" • "+(n+1)+"/"+o.items.length,i.name,"Розмір: "+i.size,"Колір: "+(i.color||"—"),i.qty+" × "+i.price+" ₴ = "+(i.qty*i.price)+" ₴"].join("\n");
-        const photo=i.image?.startsWith("/") ? site+i.image : i.image;
-        parts.push(photo ? {method:"sendPhoto",data:{photo,caption}} : {method:"sendMessage",data:{text:caption}});
+      const parts: { method: string; data: Record<string, unknown> }[] = [];
+      for (const [n, i] of o.items.entries()) {
+        const caption = [
+          "ZORI STORE №" + id + " • " + (n + 1) + "/" + o.items.length,
+          i.name,
+          "Розмір: " + i.size,
+          "Колір: " + (i.color || "—"),
+          i.qty + " × " + i.price + " ₴ = " + i.qty * i.price + " ₴",
+        ].join("\n");
+        const photo = i.image?.startsWith("/") ? site + i.image : i.image;
+        parts.push(
+          photo
+            ? { method: "sendPhoto", data: { photo, caption } }
+            : { method: "sendMessage", data: { text: caption } },
+        );
       }
       const text = [
-        "🛍 ZORI STORE • Замовлення №"+id,
-        new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",dateStyle:"short",timeStyle:"short"}).format(new Date(o.created))+" (Київ)",
-        "Сума: "+o.total+" ₴", "Оплата: "+payments[o.method],
-        "Передоплата: "+o.deposit+" ₴"+(o.paid?" • отримано":""),
-        "Покупець: "+c.first+" "+c.last,"Телефон: "+c.phone,
-        "Telegram: "+(c.telegram || "—"), c.region+", "+c.city,
-        "Нова пошта: "+c.delivery+" "+c.branch,
-        "Статус: "+states[o.state],"Коментар: "+(c.comment || "—")
+        "🛍 ZORI STORE • Замовлення №" + id,
+        new Intl.DateTimeFormat("uk-UA", {
+          timeZone: "Europe/Kyiv",
+          dateStyle: "short",
+          timeStyle: "short",
+        }).format(new Date(o.created)) + " (Київ)",
+        "Сума: " + o.total + " ₴",
+        "Оплата: " + payments[o.method],
+        "Передоплата: " + o.deposit + " ₴" + (o.paid ? " • отримано" : ""),
+        "Покупець: " + c.first + " " + c.last,
+        "Телефон: " + c.phone,
+        "Telegram: " + (c.telegram || "—"),
+        c.region + ", " + c.city,
+        "Нова пошта: " + c.delivery + " " + c.branch,
+        "Статус: " + states[o.state],
+        "Коментар: " + (c.comment || "—"),
       ].join("\n");
       const key = (label: string, state: OrderState) => ({
         text: label,
         callback_data: "o:" + id + ":" + state,
       });
-      parts.push({method:"sendMessage",data:{text,link_preview_options:{is_disabled:true},
-        reply_markup:{inline_keyboard:[
-          [key("✅ Підтвердити","confirmed"),key("📦 Відправлено","sent")],
-          [key("❌ Скасувати","cancelled"),key("✔️ Виконано","done")],
-          ...(o.method==="advance"&&!o.paid?[[{text:"Передоплату отримано",callback_data:"o:"+id+":paid"}]]:[])
-        ]}}});
-      for(let n=progress;n<parts.length;n++){
-        const {method,data}=parts[n];
-        await bot(method,{chat_id:chat,...data,protect_content:true});
-        await query("update outbox set progress=$2,due=now()+interval '2 minutes' where order_id=$1",[id,n+1]);
+      parts.push({
+        method: "sendMessage",
+        data: {
+          text,
+          link_preview_options: { is_disabled: true },
+          reply_markup: {
+            inline_keyboard: [
+              [
+                key("✅ Підтвердити", "confirmed"),
+                key("📦 Відправлено", "sent"),
+              ],
+              [key("❌ Скасувати", "cancelled"), key("✔️ Виконано", "done")],
+              ...(o.method === "advance" && !o.paid
+                ? [
+                    [
+                      {
+                        text: "Передоплату отримано",
+                        callback_data: "o:" + id + ":paid",
+                      },
+                    ],
+                  ]
+                : []),
+            ],
+          },
+        },
+      });
+      for (let n = progress; n < parts.length; n++) {
+        const { method, data } = parts[n];
+        if (method === "sendPhoto") await sendItem(chat, data);
+        else
+          await bot(method, { chat_id: chat, ...data, protect_content: true });
+        await query(
+          "update outbox set progress=$2,due=now()+interval '2 minutes' where order_id=$1",
+          [id, n + 1],
+        );
       }
       await query("update outbox set sent=true where order_id=$1", [id]);
     } catch {
@@ -172,7 +342,7 @@ const message = z.object({
   chat: z.object({ id: z.int() }),
   caption: z.string().max(8000).optional(),
   text: z.string().max(8000).optional(),
-  reply_to_message:z.object({message_id:z.int().positive()}).optional(),
+  reply_to_message: z.object({ message_id: z.int().positive() }).optional(),
   photo: z.array(photo).optional(),
 });
 const update = z.object({
@@ -181,7 +351,11 @@ const update = z.object({
     .object({
       chat: z.object({ id: z.int(), type: z.string() }),
       from: z
-        .object({ id: z.int(), username:z.string().optional(), is_bot: z.boolean().optional() })
+        .object({
+          id: z.int(),
+          username: z.string().optional(),
+          is_bot: z.boolean().optional(),
+        })
         .optional(),
       text: z.string().optional(),
     })
@@ -207,25 +381,48 @@ export async function ingest(raw: unknown, check = lookupManager) {
     cb = u.callback_query;
   if (u.message) {
     const { chat, from, text } = u.message;
-    if(chat.type!=="private"||chat.id<=0||from?.id!==chat.id||from.is_bot||!text)return "ignored";
-    const command=text.trim().split("@zory_store_bot").join("");
-    const isStart=/^\/start(?:\s|$)/.test(command);
-    if(!isStart && !/^\/(?:admin|sold|restore|review)(?:\s|$)/.test(command)){
-      if(["/catalog","/help"].includes(command))await reply(chat.id,"ZORI STORE • Оберіть потрібний розділ.");
+    if (
+      chat.type !== "private" ||
+      chat.id <= 0 ||
+      from?.id !== chat.id ||
+      from.is_bot ||
+      !text
+    )
+      return "ignored";
+    const command = text.trim().split("@zory_store_bot").join("");
+    const isStart = /^\/start(?:\s|$)/.test(command);
+    if (!isStart && !/^\/(?:admin|sold|restore|review)(?:\s|$)/.test(command)) {
+      if (["/catalog", "/help"].includes(command))
+        await reply(chat.id, "ZORI STORE • Оберіть потрібний розділ.");
       return "ignored";
     }
-    if(!channel || from.username?.toLowerCase()!=="zoristoreua" || !(await check(chat.id))) {
-      if(isStart) await reply(chat.id,"Вітаємо у ZORI STORE! Обирайте одяг і взуття в каталозі. Якщо потрібна допомога з розміром, напишіть менеджеру.");
+    if (
+      !channel ||
+      from.username?.toLowerCase() !== "zoristoreua" ||
+      !(await check(chat.id))
+    ) {
+      if (isStart)
+        await reply(
+          chat.id,
+          "Вітаємо у ZORI STORE! Обирайте одяг і взуття в каталозі. Якщо потрібна допомога з розміром, напишіть менеджеру.",
+        );
       return "denied";
     }
-    if(!isStart) return (await recipient(check))===chat.id ? managerAction(chat.id,command) : "denied";
-    const linked=await query(
+    if (!isStart)
+      return (await recipient(check)) === chat.id
+        ? managerAction(chat.id, command)
+        : "denied";
+    const linked = await query(
       "insert into telegram_manager(channel,manager_id) values($1,$2) on conflict(channel) do update set started=now() where telegram_manager.manager_id=excluded.manager_id returning manager_id",
       [channel, chat.id],
     );
-    if(!linked.length) return "denied";
+    if (!linked.length) return "denied";
     await query("update outbox set due=now() where not sent and attempts=0");
-    await reply(chat.id,"ZORI STORE • Отримання замовлень увімкнено.\n/admin — код входу\n/review — чернетки\n/sold 123 — приховати допис №123\n/restore 123 — повернути товар",true);
+    await reply(
+      chat.id,
+      "ZORI STORE • Отримання замовлень увімкнено.\n/admin — код входу\n/review — чернетки\n/sold 123 — приховати допис №123\n/restore 123 — повернути товар",
+      true,
+    );
     return "linked";
   }
   if (cb) {
@@ -251,9 +448,14 @@ export async function ingest(raw: unknown, check = lookupManager) {
       )
         return "duplicate";
       try {
-        if(match[2]==="paid"){
-          const result=await q("update orders set paid=true where id=$1 and method='advance' and state<>'cancelled' returning id",[Number(match[1])]);
-          return result.length?"Передоплату підтверджено":"Перевірте замовлення";
+        if (match[2] === "paid") {
+          const result = await q(
+            "update orders set paid=true where id=$1 and method='advance' and state<>'cancelled' returning id",
+            [Number(match[1])],
+          );
+          return result.length
+            ? "Передоплату підтверджено"
+            : "Перевірте замовлення";
         }
         await changeOrder(q, Number(match[1]), state);
         return states[state];
@@ -269,31 +471,76 @@ export async function ingest(raw: unknown, check = lookupManager) {
       }).catch(() => {});
     return status;
   }
-  if(!channel||!m||String(m.chat.id)!==channel)return "ignored";
-  if(!m.photo?.length){
-    if(!m.reply_to_message || !m.text)return "ignored";
-    const ref=m.reply_to_message.message_id;
-    const command=m.text.normalize("NFKC").replace(/([0-9])\uFE0F?\u20E3/g,"$1").replace(/[\p{Extended_Pictographic}\uFE0F]/gu,"").trim();
-    const remove=/^(?:#?sold|продано|немає в наявності)[! .]*$/i.test(command);
-    const price=/^(?:(?:нова )?(?:ціна|цена|price)\s*[:=]?\s*)?(?:(\d{2,6})\s*(?:→|->|\s)\s*)?(\d{2,6})\s*(?:грн|₴|uah)?$/i.exec(command);
-    if(!remove&&(!price||!Number(price[2])))return "ignored";
-    return tx(async q=>{
-      const [p]=await q("select p.* from telegram_posts t join products p on p.source=t.group_key where t.channel=$1 and t.message_id=$2 for update of p",[channel,ref]);
-      if(!p||!p.sync||p.status!=="active")return "ignored";
-      if(!(await q("insert into telegram_updates(id) values($1) on conflict do nothing returning id",[u.update_id])).length)return "duplicate";
-      const changed=m.edit_date||m.date;
-      const [fresh]=await q("select max(edited) as stamp from telegram_posts where group_key=$1",[p.source]);
-      if(Number(fresh.stamp)>changed)return "ignored";
-      if(price?.[1]&&Number(price[1])!==p.price){
-        await log(q,p.source,"review","Ціна відповіді не збігається з поточною");
+  if (!channel || !m || String(m.chat.id) !== channel) return "ignored";
+  if (!m.photo?.length) {
+    if (!m.reply_to_message || !m.text) return "ignored";
+    const ref = m.reply_to_message.message_id;
+    const command = m.text
+      .normalize("NFKC")
+      .replace(/([0-9])\uFE0F?\u20E3/g, "$1")
+      .replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "")
+      .trim();
+    const remove = /^(?:#?sold|продано|немає в наявності)[! .]*$/i.test(
+      command,
+    );
+    const price =
+      /^(?:(?:нова )?(?:ціна|цена|price)\s*[:=]?\s*)?(?:(\d{2,6})\s*(?:→|->|\s)\s*)?(\d{2,6})\s*(?:грн|₴|uah)?$/i.exec(
+        command,
+      );
+    if (!remove && (!price || !Number(price[2]))) return "ignored";
+    return tx(async (q) => {
+      const [p] = await q(
+        "select p.* from telegram_posts t join products p on p.source=t.group_key where t.channel=$1 and t.message_id=$2 for update of p",
+        [channel, ref],
+      );
+      if (!p || !p.sync || p.status !== "active") return "ignored";
+      if (
+        !(
+          await q(
+            "insert into telegram_updates(id) values($1) on conflict do nothing returning id",
+            [u.update_id],
+          )
+        ).length
+      )
+        return "duplicate";
+      const changed = m.edit_date || m.date;
+      const [fresh] = await q(
+        "select max(edited) as stamp from telegram_posts where group_key=$1",
+        [p.source],
+      );
+      if (Number(fresh.stamp) > changed) return "ignored";
+      if (price?.[1] && Number(price[1]) !== p.price) {
+        await log(
+          q,
+          p.source,
+          "review",
+          "Ціна відповіді не збігається з поточною",
+        );
         return "review";
       }
-      const [accepted]=await q("insert into zori_replies(source,stamp,uid,price,sold) values($1,$2,$3,$4,$5) on conflict(source) do update set stamp=$2,uid=$3,price=$4,sold=$5 where (zori_replies.stamp,zori_replies.uid)<(excluded.stamp,excluded.uid) returning source",[p.source,changed,u.update_id,remove?null:Number(price![2]),remove]);
-      if(!accepted)return "ignored";
-      if(remove)await q("update products set status='sold',version=version+1 where id=$1",[p.id]);
-      else await q("update products set old=case when price>$2 then price else 0 end,price=$2,version=version+1 where id=$1",[p.id,Number(price![2])]);
-      await log(q,p.source,remove?"sold":"price",command);
-      return remove?"sold":"price";
+      const [accepted] = await q(
+        "insert into zori_replies(source,stamp,uid,price,sold) values($1,$2,$3,$4,$5) on conflict(source) do update set stamp=$2,uid=$3,price=$4,sold=$5 where (zori_replies.stamp,zori_replies.uid)<(excluded.stamp,excluded.uid) returning source",
+        [
+          p.source,
+          changed,
+          u.update_id,
+          remove ? null : Number(price![2]),
+          remove,
+        ],
+      );
+      if (!accepted) return "ignored";
+      if (remove)
+        await q(
+          "update products set status='sold',version=version+1 where id=$1",
+          [p.id],
+        );
+      else
+        await q(
+          "update products set old=case when price>$2 then price else 0 end,price=$2,version=version+1 where id=$1",
+          [p.id, Number(price![2])],
+        );
+      await log(q, p.source, remove ? "sold" : "price", command);
+      return remove ? "sold" : "price";
     });
   }
   const file = m.photo
@@ -318,8 +565,11 @@ export async function ingest(raw: unknown, check = lookupManager) {
       channel +
         ":" +
         (m.media_group_id ? "a" + m.media_group_id : "m" + m.message_id);
-    if(m.caption && u.edited_channel_post)
-      await q("delete from zori_replies where source=$1 and (stamp,uid)<($2,$3)",[key,m.edit_date||m.date,u.update_id]);
+    if (m.caption && u.edited_channel_post)
+      await q(
+        "delete from zori_replies where source=$1 and (stamp,uid)<($2,$3)",
+        [key, m.edit_date || m.date, u.update_id],
+      );
     await q(
       `insert into telegram_media_groups(key,album_id,due) values($1,$2,now()+interval '3 seconds')
    on conflict(key) do update set due=now()+interval '3 seconds',status='pending',attempts=0,version=telegram_media_groups.version+1`,
@@ -359,9 +609,16 @@ export async function publish(
   key: string,
   caption: string,
   images: string[],
-  context?: {current:boolean; review?:string; listing?:string},
+  context?: { current: boolean; review?: string; listing?: string },
 ) {
-  if((await q("select 1 from telegram_media_groups where key=$1 and archived",[key])).length)return "skipped";
+  if (
+    (
+      await q("select 1 from telegram_media_groups where key=$1 and archived", [
+        key,
+      ])
+    ).length
+  )
+    return "skipped";
   const [prev] = await q("select * from products where source=$1 for update", [
     key,
   ]);
@@ -385,18 +642,21 @@ export async function publish(
     return "ignored";
   }
   if (prev) {
-    const [reply]=await q("select * from zori_replies where source=$1",[key]);
-    if(reply?.sold)return "sold";
-    if(reply?.price && !reason){p.old=p.price>reply.price?p.price:0;p.price=reply.price;}
+    const [reply] = await q("select * from zori_replies where source=$1", [
+      key,
+    ]);
+    if (reply?.sold) return "sold";
+    if (reply?.price && !reason) {
+      p.old = p.price > reply.price ? p.price : 0;
+      p.price = reply.price;
+    }
     p.id = prev.id;
     p.chart = prev.chart;
     p.fresh = prev.fresh;
     if (prev.status === "hidden") return "skipped";
-    if(prev.status==="sold" && p.status==="draft" && !soldOut(caption))return "sold";
-    else if (
-      soldOut(caption) &&
-      reason
-    ) {
+    if (prev.status === "sold" && p.status === "draft" && !soldOut(caption))
+      return "sold";
+    else if (soldOut(caption) && reason) {
       await q(
         "update products set status='sold',version=version+1 where id=$1",
         [p.id],
@@ -406,9 +666,18 @@ export async function publish(
     } else if (ignore) p.status = "draft";
   }
   if ((!s.auto || context?.review) && p.status === "active") p.status = "draft";
-  if (context?.review) p.sync=false;
+  if (context?.review) p.sync = false;
   await saveProduct(q, p, "telegram");
-  await log(q, key, p.status, context?.review ? "Перевірити: "+context.review : reason ? "Перевірити: " + reason : p.name);
+  await log(
+    q,
+    key,
+    p.status,
+    context?.review
+      ? "Перевірити: " + context.review
+      : reason
+        ? "Перевірити: " + reason
+        : p.name,
+  );
   return p.status;
 }
 export async function processOne(fetchPhoto = download) {
@@ -492,10 +761,15 @@ export const importSchema = z.object({
     .min(1)
     .max(10),
 });
-export async function importGroup(raw: unknown,context:{current:boolean;review?:string;listing?:string}={current:false}) {
-  if(!channel)throw new Issue("Канал не підключено");
+export async function importGroup(
+  raw: unknown,
+  context: { current: boolean; review?: string; listing?: string } = {
+    current: false,
+  },
+) {
+  if (!channel) throw new Issue("Канал не підключено");
   const { entries, album } = importSchema.parse(raw);
-  entries.sort((a,b)=>a.id-b.id);
+  entries.sort((a, b) => a.id - b.id);
   const key = channel + ":" + (album ? "a" + album : "m" + entries[0].id);
   return tx(async (q) => {
     if (
@@ -518,15 +792,17 @@ export async function importGroup(raw: unknown,context:{current:boolean;review?:
         "insert into telegram_posts(channel,message_id,group_key,photo,caption,published,edited,last_update) values($1,$2,$3,$4,$5,to_timestamp($6),$6,0)",
         [channel, e.id, key, e.url, e.caption, e.date],
       );
-    const result=await publish(
+    const result = await publish(
       q,
       key,
       entries.map((e) => e.caption).join("\n"),
-      entries.map((e) => e.url),context,
+      entries.map((e) => e.url),
+      context,
     );
-    await q("update products set created=to_timestamp($2) where source=$1",[key,entries[0].date]);
+    await q("update products set created=to_timestamp($2) where source=$1", [
+      key,
+      entries[0].date,
+    ]);
     return result;
   });
 }
-
-

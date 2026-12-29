@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { store, query, tx, saveProduct, canPay, canAdvance, Issue } from "@/lib/db";
+import {
+  store,
+  query,
+  tx,
+  saveProduct,
+  canPay,
+  transferCard,
+  Issue,
+} from "@/lib/db";
 import { auth, fail, respond, rate, origin } from "@/lib/security";
 import {
   productSchema,
@@ -61,7 +69,8 @@ export async function POST(req: Request) {
         return respond({ status: await botStatus() });
       case "product": {
         const product = productSchema.parse(data);
-        if (product.status==="sold" || product.status==="hidden") product.sync=false;
+        if (product.status === "sold" || product.status === "hidden")
+          product.sync = false;
         await tx((q) => saveProduct(q, product));
         break;
       }
@@ -78,7 +87,10 @@ export async function POST(req: Request) {
             ).length
           )
             throw new Issue("Є активні замовлення. Спочатку приховайте товар.");
-          await q("update telegram_media_groups set archived=true where key=(select source from products where id=$1)",[value]);
+          await q(
+            "update telegram_media_groups set archived=true where key=(select source from products where id=$1)",
+            [value],
+          );
           await q("delete from products where id=$1", [value]);
         });
         break;
@@ -135,7 +147,8 @@ export async function POST(req: Request) {
       }
       case "settings": {
         const { banners, ...s } = settingSchema.parse(data);
-        if(s.advance && !canAdvance()) throw new Issue("Спочатку підтвердьте реквізити на сервері");
+        if (s.advance && !(await transferCard()))
+          throw new Issue("Спочатку підтвердьте реквізити на сервері");
         if (s.online && !canPay())
           throw new Issue("Спочатку підключіть LiqPay на сервері");
         await tx(async (q) => {

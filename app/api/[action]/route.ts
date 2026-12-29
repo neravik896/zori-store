@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { products, query, Issue } from "@/lib/db";
+import { products, query, Issue, catalogRevision, live } from "@/lib/db";
 import { nova } from "@/lib/nova";
 import { placeOrder, paymentCallback, promo } from "@/lib/orders";
 import { fail, respond, origin, rate, login, logout } from "@/lib/security";
@@ -8,6 +8,8 @@ import { preview } from "@/lib/runtime";
 type Params = { params: Promise<{ action: string }> };
 export async function GET(req: Request, { params }: Params) {
   try {
+    if (live && (await params).action === "revision")
+      return respond({ revision: await catalogRevision() });
     if ((await params).action !== "search") throw new Issue("Не знайдено", 404);
     await rate(req, "search", 120);
     const term = z

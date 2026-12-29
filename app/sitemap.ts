@@ -1,4 +1,4 @@
-import { site, query, live } from "@/lib/db";
+import { site, query, live, availableStock } from "@/lib/db";
 export const dynamic = "force-dynamic";
 export default async function sitemap() {
   return live
@@ -13,7 +13,7 @@ export default async function sitemap() {
         "/privacy",
         ...(
           await query<{ slug: string }>(
-            "select slug from products where status='active' order by id limit 49992",
+            `select slug from products p where status='active' and ${availableStock} order by id limit 49992`,
           )
         ).map((p) => "/product/" + p.slug),
       ].map((path) => ({ url: site + path }))
