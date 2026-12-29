@@ -1,0 +1,21 @@
+"use client";
+import { createContext, useContext } from "react";
+import { Store, Line, Product } from "@/lib/model";
+export type Panel = "cart" | "menu" | "search" | "quick" | "filter" | "";
+export type ShopState = Store & {
+  cart: Line[];
+  setCart: (v: Line[]) => void;
+  favs: string[];
+  toggle: (id: string) => void;
+  panel: Panel;
+  open: (name: Panel) => void;
+  quick: (p: Product) => void;
+  add: (id: string, qty: number, buy?: boolean) => void;
+  code: string;
+  setCode: (v: string) => void;
+  percent: number;
+  setPercent: (n: number) => void;
+  notify: (s: string) => void;
+};
+export const Context = createContext<ShopState>(null!);
+export const useShop = () => useContext(Context);

@@ -1,0 +1,16 @@
+.env*
+.next/
+node_modules/
+*.tsbuildinfo
+next-env.d.ts
+*.dump
+*.backup
+node_modules
+.DS_Store
+.netlify/
+test-results/
+playwright-report/
+*.log
+!.env.example
+*.env
+deno.lock

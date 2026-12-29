@@ -1,0 +1,283 @@
+.admin {
+  background: #f3f7fc;
+  min-height: 100dvh;
+  overflow-wrap: anywhere;
+}
+.admin.sign {
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.sign form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 20px;
+  background: white;
+  width: min(100%, 415px);
+  padding: 38px;
+}
+.sign .wordmark {
+  align-self: flex-start;
+  margin-bottom: 15px;
+}
+.admin h1 {
+  font-size: 34px;
+}
+.admin h2 {
+  font-size: 22px;
+  margin-bottom: 18px;
+}
+.admin.dashboard {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+}
+.dashboard aside {
+  background: #071426;
+  color: white;
+  padding: 35px 19px;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 55px;
+}
+.dashboard .wordmark {
+  font-size: 28px;
+  margin-left: 10px;
+  align-self: flex-start;
+}
+.dashboard .side {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dashboard aside button {
+  padding: 14px 16px;
+  justify-content: start;
+  gap: 12px;
+  font-weight: 520;
+  color: #c7c7c7;
+  white-space: nowrap;
+}
+.dashboard aside button.active,
+.dashboard aside button:hover {
+  color: white;
+  background: #222;
+}
+.dashboard aside button.active svg {
+  color: var(--accent);
+}
+.dashboard .logout {
+  margin-top: auto;
+}
+.dashboard main {
+  padding: 40px 5%;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  min-width: 0;
+}
+.dashboard main > .between {
+  margin-bottom: 28px;
+}
+.dashboard fieldset {
+  min-width: 0;
+}
+.blockA,
+.stats > div {
+  padding: 24px;
+  margin: 16px 0;
+  background: white;
+  border: none;
+}
+.stats,
+.dashGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.dashGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dashGrid > .blockA {
+  max-height: 600px;
+}
+.dashGrid .blockA {
+  max-height: 520px;
+  overflow: auto;
+}
+.stats > div {
+  font-weight: 540;
+  color: #666;
+  margin: 0;
+}
+.stats b {
+  display: block;
+  color: black;
+  font-size: clamp(18px, 2vw, 34px);
+  letter-spacing: -0.04em;
+}
+.sales {
+  display: flex;
+  justify-content: space-around;
+  align-items: end;
+  gap: 5px;
+  min-height: 152px;
+}
+.sales div {
+  flex: 1;
+  text-align: center;
+  font-size: 12px;
+}
+.sales span {
+  display: block;
+  background: var(--accent);
+  margin: 6px auto;
+  width: 72%;
+}
+.blockA p {
+  margin: 10px 0;
+}
+.adminRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 14px;
+}
+.adminRow > input,
+.adminRow > select {
+  flex: 1;
+  min-width: 160px !important;
+}
+.admin .mini {
+  gap: 12px;
+  font-size: 14px;
+}
+.admin .mini img {
+  width: 44px;
+}
+.admin .mini button {
+  justify-content: start;
+}
+.admin .variant {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 12px;
+}
+.variant button {
+  height: 46px;
+}
+.upload {
+  cursor: pointer;
+  display: inline-block;
+  background: #eee;
+  color: #111;
+  position: relative;
+  padding: 11px 16px;
+  margin-block: 10px;
+}
+.upload input {
+  position: absolute;
+  inset: 0;
+  opacity: 0 !important;
+  width: 100%;
+  cursor: pointer;
+}
+.admin .bannerEditor {
+  margin-bottom: 25px;
+}
+.bannerEditor > img {
+  width: 240px;
+}
+.previewList {
+  max-height: 400px;
+  overflow: auto;
+}
+.dashboard .demoNote {
+  position: sticky;
+  top: 8px;
+  background: white;
+  box-shadow: 0 8px 16px #0001;
+  z-index: 5;
+}
+@media (max-width: 880px) {
+  .admin.dashboard {
+    display: block;
+  }
+  .dashboard aside {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: auto;
+    padding: 19px 12px 0;
+  }
+  .dashboard .side {
+    flex-direction: row;
+    overflow: auto;
+    margin-top: 15px;
+  }
+  .side button {
+    padding: 12px !important;
+    font-size: 13px;
+  }
+  .dashboard .logout {
+    position: absolute;
+    right: 12px;
+    top: 8px;
+  }
+  .dashboard main {
+    padding: 24px 4%;
+  }
+  .dashboard h1 {
+    font-size: 27px;
+  }
+  .blockA,
+  .stats > div {
+    padding: 15px;
+  }
+  .admin .mini {
+    font-size: 12px;
+    gap: 7px;
+  }
+  .admin .mini img {
+    width: 36px;
+  }
+  .dashGrid {
+    display: block;
+  }
+  .stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .adminRow {
+    gap: 8px;
+  }
+  .sales div {
+    font-size: 10px;
+  }
+  .dashboard .check {
+    font-size: 13px;
+  }
+  .admin .fields input {
+    min-width: 0;
+  }
+  .dashboard .mini span {
+    min-width: 0;
+  }
+  .admin .wordmark {
+    margin-left: 3px;
+  }
+  .dashboard .all {
+    font-size: 12px;
+  }
+  .admin .chip {
+    padding-inline: 10px;
+  }
+  .admin .wordmark {
+    transform-origin: left;
+  }
+}
