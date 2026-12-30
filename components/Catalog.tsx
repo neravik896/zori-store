@@ -64,6 +64,12 @@ function Hero() {
     b = banners[n],
     move = (d: number) => set((v) => (v + d + banners.length) % banners.length);
   const swipe = useSwipe(move);
+  const bannerVersion: Record<string, string> = {
+    "/media/winter.webp": "/media/winter.webp?v=2",
+    "/media/core.webp": "/media/core.webp?v=2",
+    "/media/run.webp": "/media/run.webp?v=2",
+  };
+  const src = bannerVersion[b.image] ?? b.image;
   return (
     <section
       className="hero"
@@ -81,13 +87,22 @@ function Hero() {
       <AnimatePresence initial={false}>
         <motion.div
           className="scene"
-          key={b.image + n}
+          key={src + n}
           initial={{ opacity: 0, scale: 1.04 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.55 }}
         >
-          <img alt="" src={b.image} fetchPriority="high" />
+          <img
+            alt=""
+            src={src}
+            fetchPriority="high"
+            style={
+              b.image === "/media/run.webp"
+                ? { objectPosition: "86% top" }
+                : undefined
+            }
+          />
         </motion.div>
       </AnimatePresence>
       <div className="wrap heroIn">
